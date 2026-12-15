@@ -58,16 +58,40 @@ const STATUS_TABS: Array<{ value: string; label: string }> = [
   { value: "needs_human_review", label: OUTREACH_STATUS_LABELS.needs_human_review },
 ];
 
+const OFFER_OPTIONS = [
+  { value: "new", label: "New website" },
+  { value: "improve", label: "Website improvement" },
+  { value: "review", label: "Needs review" },
+] as const;
+
+function offerCategory(record: OutreachRecord) {
+  if (record.auditBlockReason) return "review";
+  if (record.auditStatus === "website_missing") return "new";
+  if (
+    (record.auditStatus === "audit_completed" && record.auditReportAvailable) ||
+    (record.outreachIncludeConcept && record.visualConceptReady)
+  ) return "improve";
+  return "review";
+}
+
+function offerLabel(record: OutreachRecord) {
+  return OFFER_OPTIONS.find((option) => option.value === offerCategory(record))?.label;
+}
+
 export function OutreachClient() {
   const { data, isPending, isError, error, refetch } = useOutreach();
   const approveMessage = useApproveOutreachMessage();
   const [tab, setTab] = React.useState("all");
+  const [offer, setOffer] = React.useState("all");
   const [previewId, setPreviewId] = React.useState<string | null>(null);
   const preview=(data??[]).find(record=>record.id===previewId)??null;
   const setPreview=(record:OutreachRecord|null)=>setPreviewId(record?.id??null);
   const regenerateEmail = useRegenerateEmail(preview?.leadId ?? "");
 
-  const records = (data ?? []).filter(
+  const offerRecords = (data ?? []).filter(
+    (record) => offer === "all" || offerCategory(record) === offer,
+  );
+  const records = offerRecords.filter(
     (record) => tab === "all" || record.status === (tab as OutreachStatus),
   );
   const pendingMessage = preview?.messages.find((message) => message.status === "awaiting_approval");
@@ -86,7 +110,7 @@ export function OutreachClient() {
               {item.label}
               {item.value !== "all" ? (
                 <span className="tabular-nums opacity-60">
-                  {(data ?? []).filter((record) => record.status === item.value).length}
+                  {offerRecords.filter((record) => record.status === item.value).length}
                 </span>
               ) : null}
             </TabsTrigger>
@@ -94,9 +118,23 @@ export function OutreachClient() {
         </TabsList>
       </Tabs>
 
+      <label className="mb-4 flex flex-wrap items-center gap-2 text-sm font-medium">
+        Website offer
+        <select
+          className="rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-1.5"
+          value={offer}
+          onChange={(event) => setOffer(event.target.value)}
+        >
+          <option value="all">All offers</option>
+          {OFFER_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>{option.label}</option>
+          ))}
+        </select>
+      </label>
+
       <Card>
         {isPending ? (
-          <TableSkeleton rows={6} columns={5} />
+          <TableSkeleton rows={6} columns={7} />
         ) : isError ? (
           <ErrorState
             title="Outreach records could not be loaded"
@@ -107,7 +145,7 @@ export function OutreachClient() {
           <EmptyState
             icon={Mail}
             title="Nothing in this stage"
-            description="Approve leads and send them to outreach to populate this view."
+            description={offer === "all" ? "Outreach records for this stage will appear here." : "Try another offer or stage."}
           />
         ) : (
           <TableWrapper>
@@ -117,7 +155,7 @@ export function OutreachClient() {
                   <TableHead>Company</TableHead>
                   <TableHead>Email</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead>Audit</TableHead>
+                  <TableHead>Offer / audit</TableHead>
                   <TableHead>Last contacted</TableHead>
                   <TableHead>Next action</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
@@ -142,6 +180,7 @@ export function OutreachClient() {
                         <Badge tone={record.auditStatus === "audit_completed" ? "success" : record.auditStatus === "audit_failed" ? "danger" : record.auditStatus === "audit_needs_review" ? "warning" : "neutral"}>
                           {record.auditStatus === "website_missing" ? "Website missing" : record.auditStatus.replace(/_/g, " ")}
                         </Badge>
+                        <span className="text-xs font-medium">{offerLabel(record)}</span>
                         {record.auditScore !== null ? <span className="text-xs tabular-nums">{record.auditScore}</span> : null}
                       </span>
                     </TableCell>
@@ -170,7 +209,7 @@ export function OutreachClient() {
           <DialogHeader>
             <DialogTitle>{preview?.companyName}</DialogTitle>
             <DialogDescription>
-              {preview?.email ?? "No email address"} · {preview ? OUTREACH_STATUS_LABELS[preview.status] : ""}
+              {preview ? `${preview.email ?? "No email address"} · ${offerLabel(preview)} · ${OUTREACH_STATUS_LABELS[preview.status]}` : ""}
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="space-y-3">
@@ -251,7 +290,6 @@ export function OutreachClient() {
                   onClick={() =>
                     approveMessage.mutate(
                       { outreachId: preview.id, messageId: pendingMessage.id },
-                      { onSuccess: () => setPreview(null) },
                     )
                   }
                 >
